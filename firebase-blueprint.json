@@ -1,0 +1,352 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile and active syllabus selection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private user email address."
+        },
+        "activeSyllabusId": {
+          "type": "string",
+          "description": "Document ID of the currently selected syllabus."
+        },
+        "dailyGoalActions": {
+          "type": "integer",
+          "description": "Target number of study actions per day (1-20)."
+        },
+        "weeklyGoalSessions": {
+          "type": "integer",
+          "description": "Target number of module sessions to complete per week (1-50)."
+        },
+        "milestoneTargetSessions": {
+          "type": "integer",
+          "description": "Cumulative completed session milestone target (5-200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Syllabus": {
+      "title": "Syllabus",
+      "description": "Course syllabus uploaded by the learner or seeded from the default CloudMind curriculum.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Human-readable syllabus title."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original uploaded file name or default identifier."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["DEFAULT", "PDF", "TEXT"],
+          "description": "Origin type of the syllabus."
+        },
+        "analysisSummary": {
+          "type": "string",
+          "description": "AI-generated overview analysis of the syllabus."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Core key points extracted from the syllabus."
+        },
+        "weekCount": {
+          "type": "integer",
+          "description": "Total number of weeks in this syllabus."
+        },
+        "sessionCount": {
+          "type": "integer",
+          "description": "Total number of study sessions in this syllabus."
+        },
+        "quizQuestionCount": {
+          "type": "integer",
+          "description": "Number of generated quiz questions for this syllabus."
+        },
+        "uploadedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "fileName", "sourceType", "analysisSummary", "keyPoints", "weekCount", "sessionCount", "quizQuestionCount", "uploadedAt", "createdAt", "updatedAt"]
+    },
+    "SessionItem": {
+      "title": "SessionItem",
+      "description": "Individual course module/session inside a syllabus with completion tracking and key points.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "syllabusId": {
+          "type": "string",
+          "description": "Parent syllabus document ID."
+        },
+        "weekNumber": {
+          "type": "integer",
+          "description": "1-based week number."
+        },
+        "weekTheme": {
+          "type": "string",
+          "description": "Theme heading of the parent week."
+        },
+        "weekDescription": {
+          "type": "string",
+          "description": "Description of the parent week."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display ordering index."
+        },
+        "title": {
+          "type": "string",
+          "description": "Session title."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Detailed summary of the session."
+        },
+        "labTitle": {
+          "type": "string",
+          "description": "Hands-on lab title."
+        },
+        "labSummary": {
+          "type": "string",
+          "description": "Hands-on lab instructions or summary."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Key takeaways for this session."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the learner has completed this session."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp written via FieldValue.serverTimestamp() when marked complete."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "syllabusId", "weekNumber", "weekTheme", "weekDescription", "orderIndex", "title", "summary", "labTitle", "labSummary", "keyPoints", "completed", "createdAt", "updatedAt"]
+    },
+    "QuizQuestionDoc": {
+      "title": "QuizQuestionDoc",
+      "description": "Multiple-choice quiz question associated with a syllabus.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "syllabusId": {
+          "type": "string",
+          "description": "Parent syllabus document ID."
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Question ordering index."
+        },
+        "question": {
+          "type": "string",
+          "description": "Question prompt text."
+        },
+        "options": {
+          "type": "array",
+          "description": "Answer option strings."
+        },
+        "correctAnswerIndex": {
+          "type": "integer",
+          "description": "0-based index of the correct option."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Explanation shown after answering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "syllabusId", "orderIndex", "question", "options", "correctAnswerIndex", "explanation", "createdAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Recorded quiz session with score, elapsed time, timestamp, AI analysis, and key points.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "syllabusId": {
+          "type": "string",
+          "description": "Syllabus ID that was tested."
+        },
+        "syllabusTitle": {
+          "type": "string",
+          "description": "Snapshot of the syllabus title at quiz time."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions answered."
+        },
+        "accuracyPercent": {
+          "type": "integer",
+          "description": "Integer accuracy percentage (0-100)."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Elapsed time spent completing the quiz in seconds."
+        },
+        "analysisSummary": {
+          "type": "string",
+          "description": "AI performance analysis generated after the quiz."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Key review points based on quiz performance."
+        },
+        "takenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "syllabusId", "syllabusTitle", "score", "totalQuestions", "accuracyPercent", "durationSeconds", "analysisSummary", "keyPoints", "takenAt", "createdAt"]
+    },
+    "VoiceNote": {
+      "title": "VoiceNote",
+      "description": "Personal dictated study summary and voice-to-text note owned by the learner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "syllabusId": {
+          "type": "string",
+          "description": "Associated syllabus document ID or 'general'."
+        },
+        "syllabusTitle": {
+          "type": "string",
+          "description": "Display label of the linked syllabus or 'General'."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short note title."
+        },
+        "transcript": {
+          "type": "string",
+          "description": "Dictated voice-to-text transcript."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise study summary (user-edited or AI-polished)."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Bullet key takeaways extracted from the note."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Total dictation duration in seconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "syllabusId", "syllabusTitle", "title", "transcript", "summary", "keyPoints", "durationSeconds", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active syllabus selection."
+    },
+    "/users/{userId}/syllabi/{syllabusId}": {
+      "schema": { "$ref": "#/entities/Syllabus" },
+      "description": "User-owned syllabi (default and uploaded)."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SessionItem" },
+      "description": "Individual study sessions belonging to user syllabi."
+    },
+    "/users/{userId}/quizQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestionDoc" },
+      "description": "Quiz questions generated for user syllabi."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Historical quiz attempts with time, score, timestamps, analysis, and key points."
+    },
+    "/users/{userId}/voiceNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/VoiceNote" },
+      "description": "Dictated personal study summaries and voice-to-text notes."
+    }
+  }
+}

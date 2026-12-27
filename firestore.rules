@@ -1,0 +1,252 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable zero-trust primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+             listVal.size() <= maxItems &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // Validation blueprints
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 150)) &&
+             (!('activeSyllabusId' in data) || data.activeSyllabusId == null || (data.activeSyllabusId is string && data.activeSyllabusId.size() <= 128)) &&
+             (!('dailyGoalActions' in data) || (data.dailyGoalActions is int && data.dailyGoalActions >= 1 && data.dailyGoalActions <= 20)) &&
+             (!('weeklyGoalSessions' in data) || (data.weeklyGoalSessions is int && data.weeklyGoalSessions >= 1 && data.weeklyGoalSessions <= 50)) &&
+             (!('milestoneTargetSessions' in data) || (data.milestoneTargetSessions is int && data.milestoneTargetSessions >= 5 && data.milestoneTargetSessions <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyllabus(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.sourceType in ['DEFAULT', 'PDF', 'TEXT'] &&
+             data.analysisSummary is string && data.analysisSummary.size() <= 3000 &&
+             isValidStringList(data.keyPoints, 20) &&
+             data.weekCount is int && data.weekCount >= 0 && data.weekCount <= 52 &&
+             data.sessionCount is int && data.sessionCount >= 0 && data.sessionCount <= 200 &&
+             data.quizQuestionCount is int && data.quizQuestionCount >= 0 && data.quizQuestionCount <= 50 &&
+             isValidTimestamp(data.uploadedAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSessionItem(data, userId) {
+      return data.userId == userId &&
+             data.syllabusId is string && isValidId(data.syllabusId) &&
+             data.weekNumber is int && data.weekNumber >= 1 && data.weekNumber <= 52 &&
+             data.weekTheme is string && data.weekTheme.size() >= 1 && data.weekTheme.size() <= 200 &&
+             data.weekDescription is string && data.weekDescription.size() <= 1000 &&
+             data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 500 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.summary is string && data.summary.size() <= 2000 &&
+             data.labTitle is string && data.labTitle.size() <= 200 &&
+             data.labSummary is string && data.labSummary.size() <= 1000 &&
+             isValidStringList(data.keyPoints, 10) &&
+             data.completed is bool &&
+             (!('completedAt' in data) || data.completedAt == null || isValidTimestamp(data.completedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQuizQuestionDoc(data, userId) {
+      return data.userId == userId &&
+             data.syllabusId is string && isValidId(data.syllabusId) &&
+             data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 100 &&
+             data.question is string && data.question.size() >= 1 && data.question.size() <= 1000 &&
+             data.options is list && data.options.size() >= 2 && data.options.size() <= 6 && data.options[0] is string &&
+             data.correctAnswerIndex is int && data.correctAnswerIndex >= 0 && data.correctAnswerIndex < data.options.size() &&
+             data.explanation is string && data.explanation.size() <= 1500 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidQuizAttempt(data, userId) {
+      return data.userId == userId &&
+             data.syllabusId is string && isValidId(data.syllabusId) &&
+             data.syllabusTitle is string && data.syllabusTitle.size() >= 1 && data.syllabusTitle.size() <= 150 &&
+             data.score is int && data.score >= 0 && data.score <= data.totalQuestions &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200 &&
+             data.accuracyPercent is int && data.accuracyPercent >= 0 && data.accuracyPercent <= 100 &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.analysisSummary is string && data.analysisSummary.size() <= 3000 &&
+             isValidStringList(data.keyPoints, 15) &&
+             isValidTimestamp(data.takenAt) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidVoiceNote(data, userId) {
+      return data.userId == userId &&
+             data.syllabusId is string && isValidId(data.syllabusId) &&
+             data.syllabusTitle is string && data.syllabusTitle.size() >= 1 && data.syllabusTitle.size() <= 150 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+             data.transcript is string && data.transcript.size() >= 1 && data.transcript.size() <= 10000 &&
+             data.summary is string && data.summary.size() <= 2000 &&
+             isValidStringList(data.keyPoints, 10) &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 7200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Private User Profile (strictly owner-isolated; contains email PII)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User Syllabi
+      match /syllabi/{syllabusId} {
+        allow get: if isOwner(userId) && isValidId(syllabusId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(syllabusId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'fileName', 'sourceType', 'analysisSummary', 'keyPoints', 'weekCount', 'sessionCount', 'quizQuestionCount', 'uploadedAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'fileName', 'sourceType', 'analysisSummary', 'keyPoints', 'weekCount', 'sessionCount', 'quizQuestionCount', 'uploadedAt', 'createdAt', 'updatedAt']) &&
+                         isValidSyllabus(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(syllabusId) &&
+                         isValidSyllabus(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().uploadedAt == existing().uploadedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'analysisSummary', 'keyPoints', 'weekCount', 'sessionCount', 'quizQuestionCount', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(syllabusId);
+      }
+
+      // User Study Sessions / Modules
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['userId', 'syllabusId', 'weekNumber', 'weekTheme', 'weekDescription', 'orderIndex', 'title', 'summary', 'labTitle', 'labSummary', 'keyPoints', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'syllabusId', 'weekNumber', 'weekTheme', 'weekDescription', 'orderIndex', 'title', 'summary', 'labTitle', 'labSummary', 'keyPoints', 'completed', 'completedAt', 'createdAt', 'updatedAt']) &&
+                         isValidSessionItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidSessionItem(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syllabusId == existing().syllabusId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // User Quiz Questions
+      match /quizQuestions/{questionId} {
+        allow get: if isOwner(userId) && isValidId(questionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(questionId) &&
+                         incoming().keys().hasAll(['userId', 'syllabusId', 'orderIndex', 'question', 'options', 'correctAnswerIndex', 'explanation', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'syllabusId', 'orderIndex', 'question', 'options', 'correctAnswerIndex', 'explanation', 'createdAt']) &&
+                         isValidQuizQuestionDoc(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(questionId);
+      }
+
+      // User Quiz Attempts (with duration, score, timestamp, AI analysis & key points)
+      match /quizAttempts/{attemptId} {
+        allow get: if isOwner(userId) && isValidId(attemptId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         incoming().keys().hasAll(['userId', 'syllabusId', 'syllabusTitle', 'score', 'totalQuestions', 'accuracyPercent', 'durationSeconds', 'analysisSummary', 'keyPoints', 'takenAt', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'syllabusId', 'syllabusTitle', 'score', 'totalQuestions', 'accuracyPercent', 'durationSeconds', 'analysisSummary', 'keyPoints', 'takenAt', 'createdAt']) &&
+                         isValidQuizAttempt(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         isValidQuizAttempt(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().syllabusId == existing().syllabusId &&
+                         incoming().score == existing().score &&
+                         incoming().totalQuestions == existing().totalQuestions &&
+                         incoming().durationSeconds == existing().durationSeconds &&
+                         incoming().takenAt == existing().takenAt &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['analysisSummary', 'keyPoints']);
+
+        allow delete: if isOwner(userId) && isValidId(attemptId);
+      }
+
+      // User Dictated Voice Notes & Personal Study Summaries
+      match /voiceNotes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['userId', 'syllabusId', 'syllabusTitle', 'title', 'transcript', 'summary', 'keyPoints', 'durationSeconds', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'syllabusId', 'syllabusTitle', 'title', 'transcript', 'summary', 'keyPoints', 'durationSeconds', 'createdAt', 'updatedAt']) &&
+                         isValidVoiceNote(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidVoiceNote(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['syllabusId', 'syllabusTitle', 'title', 'transcript', 'summary', 'keyPoints', 'durationSeconds', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+    }
+  }
+}

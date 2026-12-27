@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="96dp"
+    android:viewportWidth="120"
+    android:viewportHeight="96">
+
+    <!-- Cloud outline -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,82 L87,82 C103,82 111,70 110,58 C109,46 100,36 86,36 C83,22 70,13 55,14 C39,15 28,26 27,40 C16,42 9,52 10,63 C11,74 19,82 31,82 Z"
+        android:strokeColor="#1E45CE"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.2" />
+
+    <!-- Neural network edges -->
+    <path
+        android:pathData="M33,62 L49,44 L70,35 L83,50 L63,61 L49,44"
+        android:strokeColor="#071A43"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.2" />
+
+    <!-- Navy node: bottom-left -->
+    <path
+        android:fillColor="#071A43"
+        android:pathData="M33,56.6 A5.4,5.4 0 1,1 32.99,56.6 Z" />
+
+    <!-- Navy node: upper-left -->
+    <path
+        android:fillColor="#071A43"
+        android:pathData="M49,38.8 A5.2,5.2 0 1,1 48.99,38.8 Z" />
+
+    <!-- Navy node: top-center-right -->
+    <path
+        android:fillColor="#071A43"
+        android:pathData="M70,29.8 A5.2,5.2 0 1,1 69.99,29.8 Z" />
+
+    <!-- Navy node: mid-right -->
+    <path
+        android:fillColor="#071A43"
+        android:pathData="M83,44.7 A5.3,5.3 0 1,1 82.99,44.7 Z" />
+
+    <!-- Cyan focal node: lower-center -->
+    <path
+        android:fillColor="#00B5CC"
+        android:pathData="M63,54.4 A6.6,6.6 0 1,1 62.99,54.4 Z" />
+</vector>
