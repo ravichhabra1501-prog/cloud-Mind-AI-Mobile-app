@@ -31,31 +31,59 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK 36 & accept licenses
+      - name: Ensure Android SDK 36 is installed
         shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          set +e
+          set +o pipefail
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ] && [ -n "$SDK_DIR" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ -n "$SDK_DIR" ] && [ ! -d "$SDK_DIR/platforms/android-36" ]; then
+              "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools" || true
+            fi
+          fi
+          exit 0
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
 
-      - name: Prepare debug signing keystore and .env
+      - name: Prepare project files & check prerequisites
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          if [ ! -f gradlew ]; then
+            echo "### ❌ Build stopped: missing \`gradlew\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "Make sure \`gradlew\` and \`gradle/wrapper/gradle-wrapper.jar\` are pushed to your GitHub repo." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing gradlew in repository root."
+            exit 1
+          fi
           chmod +x gradlew
+
           if [ ! -f .env.example ]; then
             touch .env.example
           fi
           if [ ! -f .env ]; then
             cp .env.example .env
           fi
+
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json in repository. Make sure it is pushed to GitHub."
+            echo "### ❌ Build stopped: missing \`app/google-services.json\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "Either upload \`app/google-services.json\` into your GitHub repo, or add its full contents as a GitHub Actions secret named \`GOOGLE_SERVICES_JSON\` (Settings → Secrets and variables → Actions)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing app/google-services.json. Upload it or set the GOOGLE_SERVICES_JSON repository secret."
             exit 1
           fi
+
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
