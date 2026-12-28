@@ -75,15 +75,109 @@ jobs:
             cp .env.example .env
           fi
 
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          fi
-          if [ ! -f app/google-services.json ]; then
-            echo "### ❌ Build stopped: missing \`app/google-services.json\`" >> "$GITHUB_STEP_SUMMARY"
-            echo "Either upload \`app/google-services.json\` into your GitHub repo, or add its full contents as a GitHub Actions secret named \`GOOGLE_SERVICES_JSON\` (Settings → Secrets and variables → Actions)." >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Missing app/google-services.json. Upload it or set the GOOGLE_SERVICES_JSON repository secret."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import base64, json, os, re, sys
+          from pathlib import Path
+
+          target = Path("app/google-services.json")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          secret = os.environ.get("GOOGLE_SERVICES_JSON", "")
+
+          def log_summary(md):
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as f:
+                      f.write(md + "\n")
+
+          def try_parse_google_services(raw: str):
+              s = raw.lstrip("\ufeff").strip()
+              # Strip accidental markdown code fences
+              if s.startswith("```"):
+                  s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
+                  s = re.sub(r"\s*```$", "", s).strip()
+              # Direct JSON parse
+              try:
+                  obj = json.loads(s)
+                  if isinstance(obj, dict) and "project_info" in obj and "client" in obj:
+                      return obj, None
+                  if isinstance(obj, dict):
+                      return None, f"JSON parsed but missing expected Firebase keys (found keys: {sorted(obj.keys())[:8]})."
+              except Exception as e1:
+                  # Try unescaping literal \n / \" if pasted from a single-line string
+                  if s.startswith('"') and s.endswith('"'):
+                      try:
+                          inner = json.loads(s)
+                          if isinstance(inner, str):
+                              obj = json.loads(inner)
+                              if isinstance(obj, dict) and "project_info" in obj and "client" in obj:
+                                  return obj, None
+                      except Exception:
+                          pass
+                  # Try Base64 decoding if secret was base64-encoded
+                  try:
+                      compact = re.sub(r"\s+", "", s)
+                      decoded = base64.b64decode(compact, validate=True).decode("utf-8")
+                      obj = json.loads(decoded.lstrip("\ufeff").strip())
+                      if isinstance(obj, dict) and "project_info" in obj and "client" in obj:
+                          return obj, None
+                  except Exception:
+                      pass
+                  return None, f"Invalid JSON: {e1}"
+
+              return None, "Parsed value is not a JSON object."
+
+          def describe_shape(raw: str):
+              s = raw.lstrip("\ufeff").strip()
+              first = s[:1] if s else "<empty>"
+              last = s[-1:] if s else "<empty>"
+              kind = "brace '{'" if first == "{" else ("quote" if first in ("'", '"') else ("backtick" if first == "`" else f"char ord={ord(first)}"))
+              return f"length={len(raw)} chars, starts_with={kind}, ends_with={'brace }' if last == '}' else f'ord={ord(last)}'}"
+
+          existing_raw = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
+          if existing_raw:
+              obj, err = try_parse_google_services(existing_raw)
+              if obj is not None:
+                  target.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+                  print("Verified app/google-services.json from repository.")
+                  sys.exit(0)
+              print(f"Repository app/google-services.json is invalid ({err}); checking GOOGLE_SERVICES_JSON secret...")
+
+          if secret.strip():
+              obj, err = try_parse_google_services(secret)
+              if obj is not None:
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
+                  print("Wrote and verified app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+                  sys.exit(0)
+              msg = (
+                  "### ❌ Build stopped: invalid `GOOGLE_SERVICES_JSON` secret\n"
+                  f"- Reason: {err}\n"
+                  f"- Shape: {describe_shape(secret)}\n"
+                  "- Fix: Open `app/google-services.json` in AI Studio (or Firebase Console), copy the **raw JSON** starting with `{` and ending with `}` (no quotes, no markdown fences, not a filename/URL), and replace the `GOOGLE_SERVICES_JSON` secret."
+              )
+              log_summary(msg)
+              print(f"::error::GOOGLE_SERVICES_JSON secret is malformed ({err}; {describe_shape(secret)}). Paste the raw JSON contents starting with '{{'.")
+              sys.exit(1)
+
+          if existing_raw:
+              _, err = try_parse_google_services(existing_raw)
+              msg = (
+                  "### ❌ Build stopped: invalid `app/google-services.json` in repository\n"
+                  f"- Reason: {err}\n"
+                  f"- Shape: {describe_shape(existing_raw)}\n"
+                  "- Fix: Replace `app/google-services.json` in GitHub with the raw Firebase JSON starting with `{` and ending with `}`, or set the `GOOGLE_SERVICES_JSON` secret."
+              )
+              log_summary(msg)
+              print(f"::error::app/google-services.json is malformed ({err}; {describe_shape(existing_raw)}).")
+              sys.exit(1)
+
+          msg = (
+              "### ❌ Build stopped: missing `app/google-services.json`\n"
+              "Upload `app/google-services.json` into your GitHub repo or add its raw JSON contents as a GitHub Actions secret named `GOOGLE_SERVICES_JSON`."
+          )
+          log_summary(msg)
+          print("::error::Missing app/google-services.json. Upload it or set the GOOGLE_SERVICES_JSON repository secret.")
+          sys.exit(1)
+          PY
 
           USED_FALLBACK_KEYSTORE=false
           if [ ! -f debug.keystore ]; then
