@@ -175,39 +175,85 @@ jobs:
           sys.exit(1)
           PY
 
-          USED_FALLBACK_KEYSTORE=false
-          if [ ! -f debug.keystore ]; then
-            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            elif [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            else
-              USED_FALLBACK_KEYSTORE=true
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+      - name: Determine build type & prepare signing keystore
+        id: build_mode
+        shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            {
+              echo "### 🚀 Production Release Build"
+              echo "Building signed **release** APK (\`BuildConfig.DEBUG = false\`, reCAPTCHA Enterprise App Check enabled)."
+              echo '```'
+              keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload | grep -E "SHA1:|SHA256:" || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            USED_FALLBACK_KEYSTORE=false
+            if [ ! -f debug.keystore ]; then
+              if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+                printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+              elif [ -f debug.keystore.base64 ]; then
+                tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+              else
+                USED_FALLBACK_KEYSTORE=true
+                keytool -genkeypair -v -keystore debug.keystore \
+                  -storepass android -alias androiddebugkey -keypass android \
+                  -keyalg RSA -keysize 2048 -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
             fi
+
+            {
+              echo "### 🔐 Debug APK Signing Fingerprint"
+              echo '```'
+              keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+              echo '```'
+              echo "> ⚠️ **App Check notice for debug APKs:** On a physical phone, debug builds use \`DebugAppCheckProviderFactory\`. Register the phone's Logcat debug token in Firebase Console → App Check → Apps → Manage debug tokens, OR add \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` GitHub secrets to build a signed **release** APK that uses reCAPTCHA Enterprise App Check automatically."
+              if [ "$USED_FALLBACK_KEYSTORE" = "true" ]; then
+                echo "> ⚠️ **Google Sign-In warning:** A temporary keystore was generated because \`debug.keystore\` / \`DEBUG_KEYSTORE_BASE64\` was not found. Add \`DEBUG_KEYSTORE_BASE64\` or register the SHA-1 above in Firebase Console."
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          {
-            echo "### 🔐 APK Signing Fingerprint"
-            echo '```'
-            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
-            echo '```'
-            if [ "$USED_FALLBACK_KEYSTORE" = "true" ]; then
-              echo "> ⚠️ **Google Sign-In warning:** A new temporary keystore was generated because \`debug.keystore\` / \`DEBUG_KEYSTORE_BASE64\` was not found. Either add the SHA-1 above to Firebase Console → Project Settings → Android app, OR add your project's \`debug.keystore.base64\` contents as a GitHub Secret named \`DEBUG_KEYSTORE_BASE64\`."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Build APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.build_mode.outputs.mode }}" = "release" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          fi
 
       - name: Align, sign (v1+v2+v3), and verify APK
         shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           mkdir -p release-assets
-          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ "${{ steps.build_mode.outputs.mode }}" = "release" ]; then
+            RAW_APK="app/build/outputs/apk/release/app-release.apk"
+            KS_FILE="my-upload-key.jks"
+            KS_ALIAS="upload"
+            KS_PASS="$STORE_PASSWORD"
+            KEY_PASS="$KEY_PASSWORD"
+          else
+            RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+            KS_FILE="debug.keystore"
+            KS_ALIAS="androiddebugkey"
+            KS_PASS="android"
+            KEY_PASS="android"
+          fi
           ALIGNED_APK="release-assets/CloudMind-AI-aligned.apk"
           OUT_APK="release-assets/CloudMind-AI.apk"
 
@@ -218,10 +264,10 @@ jobs:
           if [ -n "$ZIPALIGN" ] && [ -n "$APKSIGNER" ]; then
             "$ZIPALIGN" -f -P 16 4 "$RAW_APK" "$ALIGNED_APK"
             "$APKSIGNER" sign \
-              --ks debug.keystore \
-              --ks-key-alias androiddebugkey \
-              --ks-pass pass:android \
-              --key-pass pass:android \
+              --ks "$KS_FILE" \
+              --ks-key-alias "$KS_ALIAS" \
+              --ks-pass "pass:$KS_PASS" \
+              --key-pass "pass:$KEY_PASS" \
               --v1-signing-enabled true \
               --v2-signing-enabled true \
               --v3-signing-enabled true \

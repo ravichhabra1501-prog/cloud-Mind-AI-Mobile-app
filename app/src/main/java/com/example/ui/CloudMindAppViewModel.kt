@@ -392,7 +392,7 @@ class CloudMindAppViewModel(
 
                 val parsed = parsedResult.getOrElse { error ->
                     _uploadState.value = UploadState.Error(
-                        error.localizedMessage ?: "Could not analyze syllabus with AI. Please try again."
+                        formatAiUserMessage(error, "Could not analyze syllabus with AI. Please try again.")
                     )
                     return@launch
                 }
@@ -527,7 +527,7 @@ class CloudMindAppViewModel(
                 onReady()
             }.onFailure { error ->
                 _moduleQuizGenState.value = ModuleQuizGenState.Error(
-                    error.localizedMessage ?: "Failed to generate practice quiz. Please try again."
+                    formatAiUserMessage(error, "Failed to generate practice quiz. Please try again.")
                 )
             }
         }
@@ -558,7 +558,7 @@ class CloudMindAppViewModel(
                 _referenceNotesState.value = ReferenceNotesState.Error(
                     sessionId = session.id,
                     moduleTitle = session.title,
-                    message = error.localizedMessage ?: "Could not generate reference notes. Please try again."
+                    message = formatAiUserMessage(error, "Could not generate reference notes. Please try again.")
                 )
             }
         }
@@ -675,7 +675,7 @@ class CloudMindAppViewModel(
                 _flashcardGenState.value = FlashcardGenState.Ready(cards.size)
             }.onFailure { error ->
                 _flashcardGenState.value = FlashcardGenState.Error(
-                    error.localizedMessage ?: "Failed to generate flashcards. Please try again."
+                    formatAiUserMessage(error, "Failed to generate flashcards. Please try again.")
                 )
             }
         }
@@ -828,10 +828,11 @@ class CloudMindAppViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Tutor streaming failed", e)
+                val friendly = formatAiUserMessage(e, "Tutor is temporarily unavailable. Please try again.")
                 _chatMessages.value = _chatMessages.value.map { msg ->
                     if (msg.id == aiMsgId) {
                         msg.copy(
-                            text = e.localizedMessage ?: "Tutor is temporarily unavailable. Please try again.",
+                            text = friendly,
                             isError = true
                         )
                     } else msg
@@ -965,6 +966,15 @@ class CloudMindAppViewModel(
             FirebaseFirestoreException.Code.UNAVAILABLE ->
                 "Unable to reach the Cloud Mind database right now. Check your internet connection and tap Retry."
             else -> error.localizedMessage ?: fallback
+        }
+    }
+
+    private fun formatAiUserMessage(error: Throwable, fallback: String): String {
+        val raw = error.localizedMessage.orEmpty()
+        return when {
+            raw.contains("app check", ignoreCase = true) || raw.contains("403") ->
+                "Firebase App Check token is invalid for this build. Debug APKs on a phone need the device's Logcat debug token added in Firebase Console → App Check → Apps → Manage debug tokens, or install a signed release APK (which uses reCAPTCHA Enterprise)."
+            else -> raw.ifBlank { fallback }
         }
     }
 

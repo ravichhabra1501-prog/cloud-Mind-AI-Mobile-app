@@ -6,13 +6,18 @@ import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
@@ -30,6 +35,40 @@ class GeminiAiService {
         const val DEEP_TIMEOUT_MS = 26_000L
         const val PDF_PRIMARY_TIMEOUT_MS = 20_000L
         const val PDF_FALLBACK_TIMEOUT_MS = 32_000L
+
+        val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        val msg = e.message.orEmpty().lowercase()
+        if ("app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
+            return false
+        }
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in msg }
     }
 
     private val syllabusSchema: Schema by lazy {
@@ -679,17 +718,20 @@ class GeminiAiService {
             }
         } catch (e: CancellationException) {
             if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
             if (!emittedAny) {
                 Log.w(TAG, "Primary tutor timed out; failing over")
                 val fallback = getTutorModel(!fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
                 emitFromFallbackTutor(fallback, chatHistory, userMessage) { emit(it) }
             } else throw e
         } catch (e: Exception) {
-            if (!emittedAny) {
-                Log.w(TAG, "Primary tutor failed (${e.message}); failing over")
-                val fallback = getTutorModel(!fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
-                emitFromFallbackTutor(fallback, chatHistory, userMessage) { emit(it) }
-            } else throw e
+            if (emittedAny || !isTransientAiFailure(e)) {
+                Log.e(TAG, "Primary tutor failed with non-transient error", e)
+                throw e
+            }
+            Log.w(TAG, "Primary tutor hit transient error (${e.message}); failing over")
+            val fallback = getTutorModel(!fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
+            emitFromFallbackTutor(fallback, chatHistory, userMessage) { emit(it) }
         }
     }
 
@@ -721,10 +763,15 @@ class GeminiAiService {
             }
         } catch (e: CancellationException) {
             if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary JSON stream timed out, failing over")
             null
         } catch (e: Exception) {
-            Log.w(TAG, "Primary JSON stream failed (${e.message}), failing over")
+            if (!isTransientAiFailure(e)) {
+                Log.e(TAG, "Primary JSON stream failed with non-transient error", e)
+                throw e
+            }
+            Log.w(TAG, "Primary JSON stream hit transient error (${e.message}), failing over")
             null
         }
 
