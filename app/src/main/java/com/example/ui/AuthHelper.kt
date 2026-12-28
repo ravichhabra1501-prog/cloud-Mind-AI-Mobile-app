@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -105,7 +106,21 @@ fun launchInteractiveGoogleSignIn(
 
     scope.launch {
         try {
-            val credential = credentialManager.getCredential(activity, request).credential
+            val credential = try {
+                credentialManager.getCredential(activity, request).credential
+            } catch (e: NoCredentialException) {
+                Log.w(AUTH_TAG, "GetSignInWithGoogleOption returned NoCredentialException; retrying with GetGoogleIdOption", e)
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
+
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
@@ -120,7 +135,18 @@ fun launchInteractiveGoogleSignIn(
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onError(e.localizedMessage ?: "Sign-in failed. Please try again.")
+            val raw = e.localizedMessage.orEmpty()
+            val friendly = when {
+                raw.contains("28444") ||
+                    raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                    raw.contains("Developer console is not set up", ignoreCase = true) ||
+                    raw.contains("10:") ->
+                    "Google Sign-In isn't configured for this app build's SHA-1 fingerprint. Register the release/APK SHA-1 & SHA-256 in Firebase Console → Project Settings → Your Android app, then download an updated google-services.json."
+                e is NoCredentialException ->
+                    "No Google account credential is available on this device, or this build's SHA-1 isn't registered in Firebase."
+                else -> raw.ifBlank { "Sign-in failed. Please try again." }
+            }
+            onError(friendly)
         }
     }
 }
