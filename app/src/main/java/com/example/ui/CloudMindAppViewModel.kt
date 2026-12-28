@@ -14,6 +14,7 @@ import com.example.data.FlashcardFocus
 import com.example.data.FlashcardGenState
 import com.example.data.GeminiAiService
 import com.example.data.ModuleReferenceGuide
+import com.example.data.PlannerPrefsStore
 import com.example.data.QuizAttemptDoc
 import com.example.data.QuizQuestionDoc
 import com.example.data.RecallRating
@@ -28,8 +29,11 @@ import com.example.data.UploadState
 import com.example.data.UserProfileDoc
 import com.example.data.formatDuration
 import com.google.firebase.Timestamp
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -109,7 +113,8 @@ class CloudMindAppViewModel(
     private val userId: String,
     private val userDisplayName: String,
     private val userEmail: String?,
-    private val userPhotoUrl: String? = null
+    private val userPhotoUrl: String? = null,
+    private val plannerPrefsStore: PlannerPrefsStore? = null
 ) : ViewModel() {
 
     private companion object {
@@ -274,19 +279,28 @@ class CloudMindAppViewModel(
     private val _fastAiMode = MutableStateFlow(true)
     val fastAiMode: StateFlow<Boolean> = _fastAiMode.asStateFlow()
 
-    private val _plannerState = MutableStateFlow(PlannerScheduleState())
+    private val _plannerState = MutableStateFlow(plannerPrefsStore?.load() ?: PlannerScheduleState())
     val plannerState: StateFlow<PlannerScheduleState> = _plannerState.asStateFlow()
 
     private var timerJob: Job? = null
     private var seedInProgress = false
+    @Volatile private var autoAuthRetryAttempted = false
+    @Volatile private var autoSeedRetryAttempted = false
+    @Volatile private var authRecoveryInProgress = false
 
     init {
         ensureSeeded()
     }
 
     fun retryWorkspace() {
-        streamRetryTrigger.value += 1
-        ensureSeeded()
+        autoAuthRetryAttempted = false
+        autoSeedRetryAttempted = false
+        val needsForceRefresh = hasAnyStreamError()
+        viewModelScope.launch {
+            repository.warmUpAuthToken(userId, forceRefresh = needsForceRefresh)
+            streamRetryTrigger.value += 1
+            ensureSeeded()
+        }
     }
 
     fun ensureSeeded() {
@@ -294,6 +308,13 @@ class CloudMindAppViewModel(
         seedInProgress = true
         viewModelScope.launch {
             repository.ensureUserSeeded(userId, userDisplayName, userEmail, userPhotoUrl)
+                .onSuccess {
+                    if (hasAnyStreamError() && !autoSeedRetryAttempted) {
+                        autoSeedRetryAttempted = true
+                        Log.i(TAG, "Seed succeeded while streams had errors; retrying snapshot listeners once.")
+                        streamRetryTrigger.value += 1
+                    }
+                }
                 .onFailure { e ->
                     Log.e(TAG, "Initial seed failed", e)
                     _actionError.value = formatFirestoreUserMessage(
@@ -302,6 +323,33 @@ class CloudMindAppViewModel(
                     )
                 }
             seedInProgress = false
+        }
+    }
+
+    private fun hasAnyStreamError(): Boolean =
+        profileState.value is UiState.Error ||
+            syllabiState.value is UiState.Error ||
+            sessionsState.value is UiState.Error ||
+            questionsState.value is UiState.Error ||
+            attemptsState.value is UiState.Error
+
+    private fun maybeRecoverAuthAndRetryStreams(error: Throwable) {
+        if (autoAuthRetryAttempted || authRecoveryInProgress || !repository.isAuthOrPermissionError(error)) {
+            return
+        }
+        autoAuthRetryAttempted = true
+        authRecoveryInProgress = true
+        viewModelScope.launch {
+            try {
+                Log.w(TAG, "Stream hit auth/permission error; refreshing ID token and retrying once.")
+                val refreshed = repository.warmUpAuthToken(userId, forceRefresh = true)
+                if (refreshed) {
+                    streamRetryTrigger.value += 1
+                    ensureSeeded()
+                }
+            } finally {
+                authRecoveryInProgress = false
+            }
         }
     }
 
@@ -316,7 +364,7 @@ class CloudMindAppViewModel(
     fun selectSyllabus(syllabusId: String) {
         viewModelScope.launch {
             repository.setActiveSyllabus(userId, syllabusId)
-                .onFailure { _actionError.value = it.localizedMessage ?: "Could not switch syllabus." }
+                .onFailure { _actionError.value = formatFirestoreUserMessage(it, "Could not switch syllabus.") }
         }
     }
 
@@ -334,14 +382,14 @@ class CloudMindAppViewModel(
                 milestoneTargetSessions = milestoneTargetSessions
             )
                 .onSuccess { onSaved() }
-                .onFailure { _actionError.value = it.localizedMessage ?: "Could not save study goals." }
+                .onFailure { _actionError.value = formatFirestoreUserMessage(it, "Could not save study goals.") }
         }
     }
 
     fun toggleSession(session: SessionDoc) {
         viewModelScope.launch {
             repository.toggleSessionCompletion(userId, session.id, !session.completed)
-                .onFailure { _actionError.value = it.localizedMessage ?: "Could not update session." }
+                .onFailure { _actionError.value = formatFirestoreUserMessage(it, "Could not update session.") }
         }
     }
 
@@ -349,7 +397,7 @@ class CloudMindAppViewModel(
         if (sessions.isEmpty()) return
         viewModelScope.launch {
             repository.resetSyllabusProgress(userId, sessions.map { it.id })
-                .onFailure { _actionError.value = it.localizedMessage ?: "Could not reset progress." }
+                .onFailure { _actionError.value = formatFirestoreUserMessage(it, "Could not reset progress.") }
         }
     }
 
@@ -357,7 +405,7 @@ class CloudMindAppViewModel(
         val fallbackId = allSyllabi.firstOrNull { it.id != syllabus.id }?.id
         viewModelScope.launch {
             repository.deleteSyllabus(userId, syllabus.id, fallbackId)
-                .onFailure { _actionError.value = it.localizedMessage ?: "Could not delete syllabus." }
+                .onFailure { _actionError.value = formatFirestoreUserMessage(it, "Could not delete syllabus.") }
         }
     }
 
@@ -371,18 +419,27 @@ class CloudMindAppViewModel(
             _uploadState.value = UploadState.Reading
             try {
                 val filePayload = withContext(Dispatchers.IO) { readFilePayload(context, uri) }
+                if (filePayload.bytes.isEmpty()) {
+                    _uploadState.value = UploadState.Error("The selected file is empty. Please choose a PDF or text syllabus with content.")
+                    return@launch
+                }
                 if (filePayload.bytes.size > MAX_UPLOAD_BYTES) {
                     _uploadState.value = UploadState.Error("Please choose a file smaller than 18 MB.")
                     return@launch
                 }
 
-                _uploadState.value = UploadState.Analyzing
                 val isPdf = filePayload.mimeType.contains("pdf", ignoreCase = true) ||
                     filePayload.fileName.endsWith(".pdf", ignoreCase = true)
                 val extractedText = if (!isPdf) {
-                    filePayload.bytes.toString(Charsets.UTF_8)
+                    val decoded = filePayload.bytes.toString(Charsets.UTF_8)
+                    if (decoded.isBlank()) {
+                        _uploadState.value = UploadState.Error("The selected text file has no readable content.")
+                        return@launch
+                    }
+                    decoded
                 } else null
 
+                _uploadState.value = UploadState.Analyzing
                 val parsedResult = aiService.parseSyllabusDocument(
                     fileName = filePayload.fileName,
                     mimeType = filePayload.mimeType,
@@ -404,7 +461,7 @@ class CloudMindAppViewModel(
                     }
                     .onFailure { error ->
                         _uploadState.value = UploadState.Error(
-                            error.localizedMessage ?: "Failed to save syllabus to your account."
+                            formatFirestoreUserMessage(error, "Failed to save syllabus to your account.")
                         )
                     }
             } catch (e: CancellationException) {
@@ -739,7 +796,7 @@ class CloudMindAppViewModel(
                 initialAnalysis = fallbackSummary,
                 initialKeyPoints = fallbackPoints
             ).getOrElse { error ->
-                _actionError.value = error.localizedMessage ?: "Could not save quiz result."
+                _actionError.value = formatFirestoreUserMessage(error, "Could not save quiz result.")
                 _quizState.value = _quizState.value.copy(analyzing = false)
                 return@launch
             }
@@ -779,7 +836,11 @@ class CloudMindAppViewModel(
         userText: String
     ) {
         val clean = userText.trim()
-        if (clean.isEmpty() || _chatStreaming.value) return
+        if (clean.isEmpty()) return
+        if (_chatStreaming.value) {
+            _actionError.value = "AI Tutor is still finishing the previous reply. Please wait a moment and try again."
+            return
+        }
 
         val isFast = _fastAiMode.value
         val modelLabel = if (isFast) "Fast" else "Deep"
@@ -844,7 +905,9 @@ class CloudMindAppViewModel(
     }
 
     fun updatePlanner(updater: (PlannerScheduleState) -> PlannerScheduleState) {
-        _plannerState.value = updater(_plannerState.value)
+        val updated = updater(_plannerState.value)
+        _plannerState.value = updated
+        plannerPrefsStore?.save(updated)
     }
 
     private fun startQuizTimer() {
@@ -929,18 +992,45 @@ class CloudMindAppViewModel(
     private fun readFilePayload(context: Context, uri: Uri): FilePayload {
         val resolver = context.contentResolver
         var displayName = "syllabus_upload"
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        var declaredSize = -1L
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    val name = cursor.getString(idx)
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    val name = cursor.getString(nameIdx)
                     if (!name.isNullOrBlank()) displayName = name
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx)
                 }
             }
         }
+        if (declaredSize > MAX_UPLOAD_BYTES) {
+            throw IllegalStateException("Please choose a file smaller than 18 MB.")
+        }
         val mimeType = resolver.getType(uri) ?: "text/plain"
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalStateException("Could not open the selected file.")
+        val bytes = resolver.openInputStream(uri)?.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_UPLOAD_BYTES) {
+                    throw IllegalStateException("Please choose a file smaller than 18 MB.")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: throw IllegalStateException("Could not open the selected file.")
         return FilePayload(displayName, mimeType, bytes)
     }
 
@@ -951,10 +1041,17 @@ class CloudMindAppViewModel(
         if (firestoreError == null && error is CancellationException) throw error
         val root = firestoreError ?: error
         Log.w(TAG, fallback, root)
+        maybeRecoverAuthAndRetryStreams(root)
         return UiState.Error(formatFirestoreUserMessage(root, fallback))
     }
 
     private fun formatFirestoreUserMessage(error: Throwable, fallback: String): String {
+        val authError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseAuthInvalidUserException>()
+            .firstOrNull()
+        if (authError != null) {
+            return "Your Google sign-in session is no longer valid. Please sign out and sign in again."
+        }
         val fsError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
@@ -972,8 +1069,17 @@ class CloudMindAppViewModel(
     private fun formatAiUserMessage(error: Throwable, fallback: String): String {
         val raw = error.localizedMessage.orEmpty()
         return when {
-            raw.contains("app check", ignoreCase = true) || raw.contains("403") ->
+            raw.contains("app check", ignoreCase = true) ||
+                raw.contains("attestation", ignoreCase = true) ||
+                raw.contains("403") ->
                 "Firebase App Check token is invalid for this build. Debug APKs on a phone need the device's Logcat debug token added in Firebase Console → App Check → Apps → Manage debug tokens, or install a signed release APK (which uses reCAPTCHA Enterprise)."
+            error is RequestTimeoutException ||
+                error is TimeoutCancellationException ||
+                raw.contains("timed out", ignoreCase = true) ||
+                raw.contains("deadline exceeded", ignoreCase = true) ->
+                "The AI request timed out. Please check your internet connection and try again."
+            raw.contains("401") || raw.contains("unauthenticated", ignoreCase = true) ->
+                "Your sign-in session could not be verified for AI access. Please sign out and sign in again."
             else -> raw.ifBlank { fallback }
         }
     }

@@ -31,10 +31,10 @@ class GeminiAiService {
         // Deep reasoning model for complex multimodal PDF extraction & deep tutoring
         const val DEEP_MODEL = "gemini-4-hydrogen"
 
-        const val FAST_TIMEOUT_MS = 14_000L
-        const val DEEP_TIMEOUT_MS = 26_000L
-        const val PDF_PRIMARY_TIMEOUT_MS = 20_000L
-        const val PDF_FALLBACK_TIMEOUT_MS = 32_000L
+        const val FAST_TIMEOUT_MS = 18_000L
+        const val DEEP_TIMEOUT_MS = 30_000L
+        const val PDF_PRIMARY_TIMEOUT_MS = 25_000L
+        const val PDF_FALLBACK_TIMEOUT_MS = 35_000L
 
         val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -51,24 +51,45 @@ class GeminiAiService {
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
+    internal fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            if ("app check" in message || "attestation" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
                 return false
             }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
         val msg = e.message.orEmpty().lowercase()
-        if ("app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
+        if ("app check" in msg || "attestation" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
             return false
         }
         return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
             TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in msg }
+    }
+
+    internal fun cleanJsonText(raw: String): String {
+        val trimmed = raw.trim()
+        val unfenced = if (trimmed.startsWith("```")) {
+            trimmed
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+        } else {
+            trimmed
+        }
+        val firstBrace = unfenced.indexOf('{')
+        val lastBrace = unfenced.lastIndexOf('}')
+        return if (firstBrace >= 0 && lastBrace > firstBrace) {
+            unfenced.substring(firstBrace, lastBrace + 1)
+        } else {
+            unfenced
+        }
     }
 
     private val syllabusSchema: Schema by lazy {
@@ -401,7 +422,7 @@ class GeminiAiService {
             requestContent = content { text(prompt) }
         )
 
-        val obj = JSONObject(jsonText)
+        val obj = JSONObject(cleanJsonText(jsonText))
         val summary = obj.optString("analysisSummary").trim()
         val keyPointsArray = obj.optJSONArray("keyPoints")
         val keyPoints = buildList {
@@ -463,7 +484,7 @@ class GeminiAiService {
             requestContent = content { text(prompt) }
         )
 
-        val obj = JSONObject(jsonText)
+        val obj = JSONObject(cleanJsonText(jsonText))
         val qArr = obj.optJSONArray("questions")
         val questions = buildList {
             if (qArr != null) {
@@ -590,7 +611,7 @@ class GeminiAiService {
             requestContent = content { text(prompt) }
         )
 
-        val obj = JSONObject(jsonText)
+        val obj = JSONObject(cleanJsonText(jsonText))
         val title = obj.optString("deckTitle").trim().ifBlank { "${focus.label} Deck" }
         val cardsArr = obj.optJSONArray("cards")
         val cards = buildList {
@@ -657,7 +678,7 @@ class GeminiAiService {
             requestContent = content { text(prompt) }
         )
 
-        val obj = JSONObject(jsonText)
+        val obj = JSONObject(cleanJsonText(jsonText))
         val kpArr = obj.optJSONArray("keyPoints")
         val keyPoints = buildList {
             if (kpArr != null) {
@@ -703,6 +724,7 @@ class GeminiAiService {
 
         val primaryModel = getTutorModel(fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
         val primaryTimeout = if (fastMode) FAST_TIMEOUT_MS else DEEP_TIMEOUT_MS
+        val fallbackTimeout = if (fastMode) DEEP_TIMEOUT_MS else FAST_TIMEOUT_MS
 
         var emittedAny = false
         try {
@@ -722,7 +744,7 @@ class GeminiAiService {
             if (!emittedAny) {
                 Log.w(TAG, "Primary tutor timed out; failing over")
                 val fallback = getTutorModel(!fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
-                emitFromFallbackTutor(fallback, chatHistory, userMessage) { emit(it) }
+                emitFromFallbackTutor(fallback, chatHistory, userMessage, fallbackTimeout) { emit(it) }
             } else throw e
         } catch (e: Exception) {
             if (emittedAny || !isTransientAiFailure(e)) {
@@ -731,7 +753,7 @@ class GeminiAiService {
             }
             Log.w(TAG, "Primary tutor hit transient error (${e.message}); failing over")
             val fallback = getTutorModel(!fastMode, syllabusTitle, syllabusAnalysis, keyPoints)
-            emitFromFallbackTutor(fallback, chatHistory, userMessage) { emit(it) }
+            emitFromFallbackTutor(fallback, chatHistory, userMessage, fallbackTimeout) { emit(it) }
         }
     }
 
@@ -739,10 +761,11 @@ class GeminiAiService {
         model: GenerativeModel,
         chatHistory: List<Content>,
         userMessage: String,
+        timeoutMs: Long,
         onChunk: suspend (String) -> Unit
     ) {
         val fallbackChat = model.startChat(history = chatHistory)
-        withTimeout(DEEP_TIMEOUT_MS) {
+        withTimeout(timeoutMs) {
             fallbackChat.sendMessageStream(userMessage).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) onChunk(delta)
@@ -805,7 +828,7 @@ class GeminiAiService {
         fileName: String,
         sourceType: String
     ): ParsedSyllabusResult {
-        val obj = JSONObject(rawJson)
+        val obj = JSONObject(cleanJsonText(rawJson))
         val title = obj.optString("title").trim().ifBlank { fileName.substringBeforeLast('.') }
         val analysis = obj.optString("analysisSummary").trim()
 
@@ -908,7 +931,7 @@ class GeminiAiService {
         rawJson: String,
         session: SessionDoc
     ): ModuleReferenceGuide {
-        val obj = JSONObject(rawJson)
+        val obj = JSONObject(cleanJsonText(rawJson))
         val keyTerms = buildList {
             val arr = obj.optJSONArray("keyTerms")
             if (arr != null) {

@@ -876,7 +876,7 @@ private fun HierarchyDiagramBody(
     lineColor: Color,
     pulsePhase: Float
 ) {
-    val root = diagram.nodes.first()
+    val root = diagram.nodes.firstOrNull() ?: return
     val children = diagram.nodes.drop(1)
 
     Column(modifier = Modifier.fillMaxWidth()) {

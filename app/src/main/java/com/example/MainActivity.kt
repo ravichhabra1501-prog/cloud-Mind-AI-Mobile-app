@@ -85,6 +85,7 @@ import coil.compose.AsyncImage
 import com.example.data.AppTab
 import com.example.data.CloudMindRepository
 import com.example.data.GeminiAiService
+import com.example.data.PlannerPrefsStore
 import com.example.data.UiState
 import com.example.data.configureAppCheck
 import com.example.ui.AccountSheet
@@ -194,7 +195,8 @@ private fun AuthenticatedCloudMindApp(
                     userId = user.uid,
                     userDisplayName = user.displayName ?: "CloudMind Learner",
                     userEmail = user.email,
-                    userPhotoUrl = user.photoUrl?.toString()
+                    userPhotoUrl = user.photoUrl?.toString(),
+                    plannerPrefsStore = PlannerPrefsStore(app, user.uid)
                 )
             }
         }

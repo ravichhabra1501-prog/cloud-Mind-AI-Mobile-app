@@ -74,17 +74,24 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingSession by remember { mutableStateOf(true) }
+    var hasNavigated by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val completeAuth = {
+        if (!hasNavigated) {
+            hasNavigated = true
+            isLoading = false
+            isCheckingSession = false
+            onAuthSuccess()
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptSilentGoogleSignIn(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
-            onSuccess = {
-                isCheckingSession = false
-                onAuthSuccess()
-            },
+            onSuccess = completeAuth,
             onFinish = {
                 isCheckingSession = false
             }
@@ -271,16 +278,14 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
+                        if (isLoading || isCheckingSession) return@Button
                         errorMessage = null
                         isLoading = true
                         launchInteractiveGoogleSignIn(
                             context = context,
                             credentialManager = credentialManager,
                             scope = scope,
-                            onSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
+                            onSuccess = completeAuth,
                             onCancelled = {
                                 isLoading = false
                             },

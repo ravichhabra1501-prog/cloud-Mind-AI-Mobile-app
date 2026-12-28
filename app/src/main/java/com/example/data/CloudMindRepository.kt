@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 class CloudMindRepository(
@@ -39,6 +40,7 @@ class CloudMindRepository(
         const val QUIZ_ATTEMPTS = "quizAttempts"
         const val VOICE_NOTES = "voiceNotes"
         const val DEFAULT_SYLLABUS_ID = "default_cloudmind"
+        const val TOKEN_WARMUP_TIMEOUT_MS = 8_000L
     }
 
     private fun userDoc(userId: String) = db.collection(USERS).document(userId)
@@ -151,6 +153,33 @@ class CloudMindRepository(
         }
     }
 
+    fun isAuthOrPermissionError(error: Throwable): Boolean {
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return fsError?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
+            fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+    }
+
+    suspend fun warmUpAuthToken(userId: String, forceRefresh: Boolean = false): Boolean {
+        val user = auth.currentUser ?: return false
+        if (user.uid != userId) return false
+        return try {
+            val result = withTimeoutOrNull(TOKEN_WARMUP_TIMEOUT_MS) {
+                user.getIdToken(forceRefresh).await()
+            }
+            if (result == null) {
+                Log.w(TAG, "ID token fetch timed out (forceRefresh=$forceRefresh)")
+            }
+            !result?.token.isNullOrBlank()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "ID token refresh failed (forceRefresh=$forceRefresh): ${e.message}")
+            false
+        }
+    }
+
     suspend fun ensureUserSeeded(
         userId: String,
         displayName: String,
@@ -158,23 +187,18 @@ class CloudMindRepository(
         photoUrl: String? = null
     ): Result<Unit> = runMutation(OperationType.WRITE, "$USERS/$userId") {
         val uid = requireActiveUid(userId)
-        try {
-            auth.currentUser?.getIdToken(false)?.await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Initial ID token fetch failed before seeding: ${e.message}")
-        }
+        warmUpAuthToken(uid, forceRefresh = false)
 
         try {
             seedUserWorkspaceInternal(uid, displayName, email, photoUrl)
         } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
-                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
-            ) {
+            if (isAuthOrPermissionError(e)) {
                 Log.w(TAG, "Firestore returned ${e.code} during seed; refreshing ID token and retrying once.")
-                auth.currentUser?.getIdToken(true)?.await()
-                seedUserWorkspaceInternal(uid, displayName, email, photoUrl)
+                if (warmUpAuthToken(uid, forceRefresh = true)) {
+                    seedUserWorkspaceInternal(uid, displayName, email, photoUrl)
+                } else {
+                    throw e
+                }
             } else {
                 throw e
             }
@@ -349,6 +373,28 @@ class CloudMindRepository(
         val uid = requireActiveUid(userId)
         val syllabusId = "syl_${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
+        try {
+            commitUploadedSyllabus(uid, syllabusId, parsed)
+        } catch (e: FirebaseFirestoreException) {
+            if (isAuthOrPermissionError(e)) {
+                Log.w(TAG, "Firestore returned ${e.code} saving syllabus; refreshing ID token and retrying once.")
+                if (warmUpAuthToken(uid, forceRefresh = true)) {
+                    commitUploadedSyllabus(uid, syllabusId, parsed)
+                } else {
+                    throw e
+                }
+            } else {
+                throw e
+            }
+        }
+        syllabusId
+    }
+
+    private suspend fun commitUploadedSyllabus(
+        uid: String,
+        syllabusId: String,
+        parsed: ParsedSyllabusResult
+    ) {
         val flatSessions = mutableListOf<Triple<ParsedWeekInput, ParsedSessionInput, Int>>()
         var orderIdx = 0
         parsed.weeks.take(52).forEach { week ->
@@ -432,7 +478,6 @@ class CloudMindRepository(
         )
 
         batch.commit().await()
-        syllabusId
     }
 
     suspend fun toggleSessionCompletion(
