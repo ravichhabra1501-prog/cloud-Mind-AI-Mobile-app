@@ -193,7 +193,8 @@ private fun AuthenticatedCloudMindApp(
                     aiService = GeminiAiService(),
                     userId = user.uid,
                     userDisplayName = user.displayName ?: "CloudMind Learner",
-                    userEmail = user.email
+                    userEmail = user.email,
+                    userPhotoUrl = user.photoUrl?.toString()
                 )
             }
         }
@@ -390,7 +391,7 @@ private fun AuthenticatedCloudMindApp(
                                         }
                                     }
                                 },
-                                onRetry = viewModel::ensureSeeded
+                                onRetry = viewModel::retryWorkspace
                             )
                             AppTab.SYLLABUS -> SyllabusScreen(
                                 dashboardState = dashboardState,
@@ -418,7 +419,7 @@ private fun AuthenticatedCloudMindApp(
                                     viewModel.setFastAiMode(true)
                                     viewModel.sendTutorMessage(activeSyllabus, prompt)
                                 },
-                                onRetry = viewModel::ensureSeeded
+                                onRetry = viewModel::retryWorkspace
                             )
                             AppTab.QUIZ -> QuizScreen(
                                 activeSyllabus = activeSyllabus,

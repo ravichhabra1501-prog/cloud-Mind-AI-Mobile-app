@@ -18,7 +18,7 @@ An Android study studio and syllabus analytics app built with **Kotlin**, **Jetp
 - **Architecture:** MVVM with Kotlin Coroutines & StateFlow
 - **Backend & Auth:** Firebase Firestore, Firebase Auth (Google Sign-In via Credential Manager), Firebase App Check
 - **AI:** Firebase AI Logic (Gemini models, no hardcoded API key required)
-- **Build System:** Gradle 9.3.1, Android Gradle Plugin 9.1.1, Kotlin 2.2.10, KSP 2.3.6 (`minSdk 24`, `compileSdk 36`, `targetSdk 36`)
+- **Build System:** Gradle 9.3.1, Android Gradle Plugin 9.1.1, Kotlin 2.2.10, KSP 2.3.14 (`minSdk 24`, `compileSdk 36`, `targetSdk 36`)
 
 ## Getting Started Locally
 
@@ -53,7 +53,7 @@ An Android study studio and syllabus analytics app built with **Kotlin**, **Jetp
 
 ## Automated GitHub APK Releases
 
-This repository includes a **GitHub Actions** workflow at `.github/workflows/android-release.yml` that builds and publishes `CloudMind-AI.apk` directly to **GitHub Releases**.
+This repository includes a **GitHub Actions** workflow at `.github/workflows/android-release.yml` that builds, 16 KB-aligns, signs (v1+v2+v3), verifies, and publishes `CloudMind-AI.apk` directly to **GitHub Releases**.
 
 ### Required GitHub Secrets
 

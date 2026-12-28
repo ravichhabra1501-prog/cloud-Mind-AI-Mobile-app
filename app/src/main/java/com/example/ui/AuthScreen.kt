@@ -290,7 +290,7 @@ fun AuthScreen(
                             }
                         )
                     },
-                    enabled = !isLoading,
+                    enabled = !isLoading && !isCheckingSession,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

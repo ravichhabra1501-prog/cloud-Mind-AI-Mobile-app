@@ -31,10 +31,12 @@ data class UserProfileDoc(
     val userId: String = "",
     val displayName: String = "",
     val email: String? = null,
+    val photoUrl: String? = null,
     val activeSyllabusId: String? = null,
     val dailyGoalActions: Long = 2L,
     val weeklyGoalSessions: Long = 5L,
     val milestoneTargetSessions: Long = 20L,
+    @ServerTimestamp val lastLoginAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

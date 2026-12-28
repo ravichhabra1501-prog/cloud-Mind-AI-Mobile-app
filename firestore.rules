@@ -41,12 +41,14 @@ service cloud.firestore {
     // Validation blueprints
     function isValidUserProfile(data, userId) {
       return data.userId == userId &&
-             data.displayName is string && data.displayName.size() <= 100 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 150)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500 && data.photoUrl.matches('^https://.*'))) &&
              (!('activeSyllabusId' in data) || data.activeSyllabusId == null || (data.activeSyllabusId is string && data.activeSyllabusId.size() <= 128)) &&
              (!('dailyGoalActions' in data) || (data.dailyGoalActions is int && data.dailyGoalActions >= 1 && data.dailyGoalActions <= 20)) &&
              (!('weeklyGoalSessions' in data) || (data.weeklyGoalSessions is int && data.weeklyGoalSessions >= 1 && data.weeklyGoalSessions <= 50)) &&
              (!('milestoneTargetSessions' in data) || (data.milestoneTargetSessions is int && data.milestoneTargetSessions >= 5 && data.milestoneTargetSessions <= 200)) &&
+             (!('lastLoginAt' in data) || data.lastLoginAt == null || isValidTimestamp(data.lastLoginAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -130,7 +132,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -138,7 +140,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'activeSyllabusId', 'dailyGoalActions', 'weeklyGoalSessions', 'milestoneTargetSessions', 'lastLoginAt', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 

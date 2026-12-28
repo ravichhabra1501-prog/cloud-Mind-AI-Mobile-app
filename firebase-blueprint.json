@@ -17,6 +17,10 @@
           "type": "string",
           "description": "Private user email address."
         },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS Google profile avatar URL."
+        },
         "activeSyllabusId": {
           "type": "string",
           "description": "Document ID of the currently selected syllabus."
@@ -32,6 +36,11 @@
         "milestoneTargetSessions": {
           "type": "integer",
           "description": "Cumulative completed session milestone target (5-200)."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp written via FieldValue.serverTimestamp() on sign-in."
         },
         "createdAt": {
           "type": "string",

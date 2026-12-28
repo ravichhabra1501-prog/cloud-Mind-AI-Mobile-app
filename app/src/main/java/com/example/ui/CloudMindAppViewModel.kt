@@ -31,6 +31,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -106,7 +108,8 @@ class CloudMindAppViewModel(
     private val aiService: GeminiAiService,
     private val userId: String,
     private val userDisplayName: String,
-    private val userEmail: String?
+    private val userEmail: String?,
+    private val userPhotoUrl: String? = null
 ) : ViewModel() {
 
     private companion object {
@@ -115,29 +118,51 @@ class CloudMindAppViewModel(
         const val MAX_UPLOAD_BYTES = 18 * 1024 * 1024L
     }
 
-    val profileState: StateFlow<UiState<UserProfileDoc?>> = repository.observeProfile(userId)
-        .map<UserProfileDoc?, UiState<UserProfileDoc?>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Unable to load user profile")) }
+    private val streamRetryTrigger = MutableStateFlow(0)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val profileState: StateFlow<UiState<UserProfileDoc?>> = streamRetryTrigger
+        .flatMapLatest {
+            repository.observeProfile(userId)
+                .map<UserProfileDoc?, UiState<UserProfileDoc?>> { UiState.Success(it) }
+                .catch { emit(unwrapStreamError(it, "Unable to load user profile")) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val syllabiState: StateFlow<UiState<List<SyllabusDoc>>> = repository.observeSyllabi(userId)
-        .map<List<SyllabusDoc>, UiState<List<SyllabusDoc>>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Unable to load syllabi")) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val syllabiState: StateFlow<UiState<List<SyllabusDoc>>> = streamRetryTrigger
+        .flatMapLatest {
+            repository.observeSyllabi(userId)
+                .map<List<SyllabusDoc>, UiState<List<SyllabusDoc>>> { UiState.Success(it) }
+                .catch { emit(unwrapStreamError(it, "Unable to load syllabi")) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val sessionsState: StateFlow<UiState<List<SessionDoc>>> = repository.observeAllSessions(userId)
-        .map<List<SessionDoc>, UiState<List<SessionDoc>>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Unable to load sessions")) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val sessionsState: StateFlow<UiState<List<SessionDoc>>> = streamRetryTrigger
+        .flatMapLatest {
+            repository.observeAllSessions(userId)
+                .map<List<SessionDoc>, UiState<List<SessionDoc>>> { UiState.Success(it) }
+                .catch { emit(unwrapStreamError(it, "Unable to load sessions")) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val questionsState: StateFlow<UiState<List<QuizQuestionDoc>>> = repository.observeAllQuizQuestions(userId)
-        .map<List<QuizQuestionDoc>, UiState<List<QuizQuestionDoc>>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Unable to load quiz questions")) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val questionsState: StateFlow<UiState<List<QuizQuestionDoc>>> = streamRetryTrigger
+        .flatMapLatest {
+            repository.observeAllQuizQuestions(userId)
+                .map<List<QuizQuestionDoc>, UiState<List<QuizQuestionDoc>>> { UiState.Success(it) }
+                .catch { emit(unwrapStreamError(it, "Unable to load quiz questions")) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val attemptsState: StateFlow<UiState<List<QuizAttemptDoc>>> = repository.observeQuizAttempts(userId)
-        .map<List<QuizAttemptDoc>, UiState<List<QuizAttemptDoc>>> { UiState.Success(it) }
-        .catch { emit(unwrapStreamError(it, "Unable to load quiz history")) }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val attemptsState: StateFlow<UiState<List<QuizAttemptDoc>>> = streamRetryTrigger
+        .flatMapLatest {
+            repository.observeQuizAttempts(userId)
+                .map<List<QuizAttemptDoc>, UiState<List<QuizAttemptDoc>>> { UiState.Success(it) }
+                .catch { emit(unwrapStreamError(it, "Unable to load quiz history")) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val dashboardState: StateFlow<UiState<DashboardSummary>> = combine(
@@ -259,14 +284,22 @@ class CloudMindAppViewModel(
         ensureSeeded()
     }
 
+    fun retryWorkspace() {
+        streamRetryTrigger.value += 1
+        ensureSeeded()
+    }
+
     fun ensureSeeded() {
         if (seedInProgress) return
         seedInProgress = true
         viewModelScope.launch {
-            repository.ensureUserSeeded(userId, userDisplayName, userEmail)
+            repository.ensureUserSeeded(userId, userDisplayName, userEmail, userPhotoUrl)
                 .onFailure { e ->
                     Log.e(TAG, "Initial seed failed", e)
-                    _actionError.value = e.localizedMessage ?: "Failed to initialize your cloud workspace."
+                    _actionError.value = formatFirestoreUserMessage(
+                        e,
+                        "Failed to initialize your cloud workspace."
+                    )
                 }
             seedInProgress = false
         }
@@ -917,7 +950,22 @@ class CloudMindAppViewModel(
         if (firestoreError == null && error is CancellationException) throw error
         val root = firestoreError ?: error
         Log.w(TAG, fallback, root)
-        return UiState.Error(root.localizedMessage ?: fallback)
+        return UiState.Error(formatFirestoreUserMessage(root, fallback))
+    }
+
+    private fun formatFirestoreUserMessage(error: Throwable, fallback: String): String {
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        return when (fsError?.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "Database access was denied. Sign out and sign back in, and if you're using a sideloaded debug APK, confirm Firebase App Check isn't blocking unregistered debug tokens."
+            FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                "Your login session expired or could not be verified. Please sign out and sign in again with Google."
+            FirebaseFirestoreException.Code.UNAVAILABLE ->
+                "Unable to reach the Cloud Mind database right now. Check your internet connection and tap Retry."
+            else -> error.localizedMessage ?: fallback
+        }
     }
 
     override fun onCleared() {

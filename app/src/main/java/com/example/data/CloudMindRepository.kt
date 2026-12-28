@@ -154,26 +154,78 @@ class CloudMindRepository(
     suspend fun ensureUserSeeded(
         userId: String,
         displayName: String,
-        email: String?
+        email: String?,
+        photoUrl: String? = null
     ): Result<Unit> = runMutation(OperationType.WRITE, "$USERS/$userId") {
         val uid = requireActiveUid(userId)
+        try {
+            auth.currentUser?.getIdToken(false)?.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Initial ID token fetch failed before seeding: ${e.message}")
+        }
+
+        try {
+            seedUserWorkspaceInternal(uid, displayName, email, photoUrl)
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ||
+                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            ) {
+                Log.w(TAG, "Firestore returned ${e.code} during seed; refreshing ID token and retrying once.")
+                auth.currentUser?.getIdToken(true)?.await()
+                seedUserWorkspaceInternal(uid, displayName, email, photoUrl)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun seedUserWorkspaceInternal(
+        uid: String,
+        displayName: String,
+        email: String?,
+        photoUrl: String?
+    ) {
         val profileRef = userDoc(uid)
         val profileSnap = profileRef.get().await()
         val existingSyllabi = syllabiCol(uid).get().await()
+
+        val safeDisplayName = displayName.trim().ifBlank { "CloudMind Learner" }.take(100)
+        val safeEmail = email?.trim()?.takeIf { it.isNotEmpty() }?.take(150)
+        val safePhotoUrl = photoUrl?.trim()
+            ?.takeIf { it.startsWith("https://") && it.length <= 500 }
 
         val shouldSeedDefault = existingSyllabi.isEmpty
         if (!profileSnap.exists()) {
             val profileData = mutableMapOf<String, Any>(
                 "userId" to uid,
-                "displayName" to displayName.ifBlank { "CloudMind Learner" }.take(100),
+                "displayName" to safeDisplayName,
                 "activeSyllabusId" to DEFAULT_SYLLABUS_ID,
+                "lastLoginAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!email.isNullOrBlank()) {
-                profileData["email"] = email.take(150)
+            if (safeEmail != null) {
+                profileData["email"] = safeEmail
+            }
+            if (safePhotoUrl != null) {
+                profileData["photoUrl"] = safePhotoUrl
             }
             profileRef.set(profileData).await()
+        } else {
+            val syncData = mutableMapOf<String, Any>(
+                "displayName" to safeDisplayName,
+                "lastLoginAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeEmail != null) {
+                syncData["email"] = safeEmail
+            }
+            if (safePhotoUrl != null) {
+                syncData["photoUrl"] = safePhotoUrl
+            }
+            profileRef.update(syncData).await()
         }
 
         if (shouldSeedDefault) {

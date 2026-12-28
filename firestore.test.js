@@ -56,9 +56,22 @@ test("Owner can create and update user profile, cross-user is denied", async () 
       userId: ALICE_UID,
       displayName: "Alice Learner",
       email: "alice@example.com",
+      photoUrl: "https://lh3.googleusercontent.com/a/alice-avatar",
       activeSyllabusId: "default_cloudmind",
+      lastLoginAt: now,
       createdAt: now,
       updatedAt: now,
+    })
+  );
+
+  // Returning-login profile synchronization update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice M. Learner",
+      email: "alice.m@example.com",
+      photoUrl: "https://lh3.googleusercontent.com/a/alice-avatar-v2",
+      lastLoginAt: new Date(Date.now() - 800),
+      updatedAt: new Date(Date.now() - 800),
     })
   );
 
@@ -69,6 +82,36 @@ test("Owner can create and update user profile, cross-user is denied", async () 
       weeklyGoalSessions: 7,
       milestoneTargetSessions: 25,
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject empty displayName
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject insecure/non-HTTPS photoUrl
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      photoUrl: "http://evil.example.com/pic.png",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      photoUrl: "javascript:alert(1)",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject future lastLoginAt timestamp
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      lastLoginAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 
@@ -86,7 +129,7 @@ test("Owner can create and update user profile, cross-user is denied", async () 
     })
   );
 
-  // Reject immutable createdAt edit & shadow field
+  // Reject immutable createdAt edit & shadow field (create & update)
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 100),
@@ -99,9 +142,22 @@ test("Owner can create and update user profile, cross-user is denied", async () 
       updatedAt: new Date(Date.now() - 100),
     })
   );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      role: "admin",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
   // Cross-user isolation
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).update({
+    displayName: "Hijacked",
+    updatedAt: new Date(Date.now() - 100),
+  }));
   await assertFails(aliceDb.collection("users").get());
 });
 

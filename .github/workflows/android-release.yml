@@ -90,11 +90,9 @@ jobs:
 
           def try_parse_google_services(raw: str):
               s = raw.lstrip("\ufeff").strip()
-              # Strip accidental markdown code fences
               if s.startswith("```"):
                   s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
                   s = re.sub(r"\s*```$", "", s).strip()
-              # Direct JSON parse
               try:
                   obj = json.loads(s)
                   if isinstance(obj, dict) and "project_info" in obj and "client" in obj:
@@ -102,7 +100,6 @@ jobs:
                   if isinstance(obj, dict):
                       return None, f"JSON parsed but missing expected Firebase keys (found keys: {sorted(obj.keys())[:8]})."
               except Exception as e1:
-                  # Try unescaping literal \n / \" if pasted from a single-line string
                   if s.startswith('"') and s.endswith('"'):
                       try:
                           inner = json.loads(s)
@@ -112,7 +109,6 @@ jobs:
                                   return obj, None
                       except Exception:
                           pass
-                  # Try Base64 decoding if secret was base64-encoded
                   try:
                       compact = re.sub(r"\s+", "", s)
                       decoded = base64.b64decode(compact, validate=True).decode("utf-8")

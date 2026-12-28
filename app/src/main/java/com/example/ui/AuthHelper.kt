@@ -16,6 +16,8 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -68,8 +70,20 @@ fun attemptSilentGoogleSignIn(
             val credential = credentialManager.getCredential(activity, request).credential
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
-                onSuccess()
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
+                    .await()
+                val signedInUser = authResult.user
+                if (signedInUser != null) {
+                    try {
+                        signedInUser.getIdToken(false).await()
+                    } catch (tokenErr: Exception) {
+                        Log.w(AUTH_TAG, "Silent sign-in token warm-up failed: ${tokenErr.message}")
+                    }
+                    onSuccess()
+                } else {
+                    onFinish()
+                }
             } else {
                 onFinish()
             }
@@ -123,7 +137,19 @@ fun launchInteractiveGoogleSignIn(
 
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                val authResult = Firebase.auth
+                    .signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
+                    .await()
+                val signedInUser = authResult.user
+                if (signedInUser == null) {
+                    onError("Google authentication succeeded, but no user session was created. Please try again.")
+                    return@launch
+                }
+                try {
+                    signedInUser.getIdToken(false).await()
+                } catch (tokenErr: Exception) {
+                    Log.w(AUTH_TAG, "Token warm-up after interactive sign-in failed: ${tokenErr.message}")
+                }
                 onSuccess()
             } else {
                 onError("Unexpected credential type received.")
@@ -136,7 +162,14 @@ fun launchInteractiveGoogleSignIn(
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
             val raw = e.localizedMessage.orEmpty()
+            val authCode = (e as? FirebaseAuthException)?.errorCode.orEmpty()
             val friendly = when {
+                e is FirebaseNetworkException ->
+                    "No internet connection or Firebase could not be reached. Check your connection and try again."
+                authCode == "ERROR_OPERATION_NOT_ALLOWED" ->
+                    "Google Sign-In is disabled in Firebase Console. Enable it under Authentication → Sign-in method."
+                authCode == "ERROR_USER_DISABLED" ->
+                    "This account has been disabled in Firebase Authentication."
                 raw.contains("28444") ||
                     raw.contains("DEVELOPER_ERROR", ignoreCase = true) ||
                     raw.contains("Developer console is not set up", ignoreCase = true) ||
