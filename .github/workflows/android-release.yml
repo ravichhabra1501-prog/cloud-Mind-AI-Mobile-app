@@ -207,11 +207,36 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Rename APK for release
+      - name: Align, sign (v1+v2+v3), and verify APK
         shell: bash
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/CloudMind-AI.apk
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          ALIGNED_APK="release-assets/CloudMind-AI-aligned.apk"
+          OUT_APK="release-assets/CloudMind-AI.apk"
+
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ZIPALIGN="$(find "$SDK_DIR/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+
+          if [ -n "$ZIPALIGN" ] && [ -n "$APKSIGNER" ]; then
+            "$ZIPALIGN" -f -P 16 4 "$RAW_APK" "$ALIGNED_APK"
+            "$APKSIGNER" sign \
+              --ks debug.keystore \
+              --ks-key-alias androiddebugkey \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$OUT_APK" \
+              "$ALIGNED_APK"
+            rm -f "$ALIGNED_APK"
+            "$APKSIGNER" verify --verbose --print-certs "$OUT_APK"
+          else
+            echo "::warning::zipalign/apksigner not found; using Gradle-signed APK."
+            cp "$RAW_APK" "$OUT_APK"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
