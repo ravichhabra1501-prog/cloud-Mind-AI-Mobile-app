@@ -44,6 +44,8 @@ jobs:
 
       - name: Prepare debug signing keystore and .env
         shell: bash
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
         run: |
           chmod +x gradlew
           if [ ! -f .env.example ]; then
@@ -53,8 +55,11 @@ jobs:
             cp .env.example .env
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json in repository. Make sure it is pushed to GitHub."
-            exit 1
+            if [ -z "$FIREBASE_GOOGLE_SERVICES_JSON" ]; then
+              echo "::error::Missing app/google-services.json. Add the Firebase config as the FIREBASE_GOOGLE_SERVICES_JSON Actions secret."
+              exit 1
+            fi
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
