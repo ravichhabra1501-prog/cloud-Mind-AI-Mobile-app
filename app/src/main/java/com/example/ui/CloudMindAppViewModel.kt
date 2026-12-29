@@ -114,7 +114,10 @@ class CloudMindAppViewModel(
     private val userDisplayName: String,
     private val userEmail: String?,
     private val userPhotoUrl: String? = null,
-    private val plannerPrefsStore: PlannerPrefsStore? = null
+    private val plannerPrefsStore: PlannerPrefsStore? = null,
+    private val appCheckDiagnosticProvider: (String) -> String = { raw ->
+        "Firebase App Check token is invalid for this build. Debug builds need the device debug token registered in Firebase Console → App Check, and Release builds require reCAPTCHA Enterprise configured for this package & SHA-256. Details: $raw"
+    }
 ) : ViewModel() {
 
     private companion object {
@@ -1072,7 +1075,7 @@ class CloudMindAppViewModel(
             raw.contains("app check", ignoreCase = true) ||
                 raw.contains("attestation", ignoreCase = true) ||
                 raw.contains("403") ->
-                "Firebase App Check token is invalid for this build. Debug APKs on a phone need the device's Logcat debug token added in Firebase Console → App Check → Apps → Manage debug tokens, or install a signed release APK (which uses reCAPTCHA Enterprise)."
+                appCheckDiagnosticProvider(raw)
             error is RequestTimeoutException ||
                 error is TimeoutCancellationException ||
                 raw.contains("timed out", ignoreCase = true) ||

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -58,8 +59,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import com.example.data.SessionDoc
 import com.example.data.SyllabusDoc
 import com.example.data.UiState
 import com.example.data.UploadState
+import com.example.data.extractDebugTokenFromMessage
 import com.example.data.formatTimestamp
 
 @Composable
@@ -391,23 +395,54 @@ private fun UploadSyllabusCard(
                     }
                 }
                 is UploadState.Error -> {
+                    val clipboard = LocalClipboardManager.current
+                    var copied by remember(uploadState.message) { mutableStateOf(false) }
+                    val debugToken = remember(uploadState.message) {
+                        extractDebugTokenFromMessage(uploadState.message)
+                    }
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = uploadState.message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
+                                color = MaterialTheme.colorScheme.onErrorContainer
                             )
-                            TextButton(onClick = onDismissStatus) {
-                                Text(stringResource(R.string.dismiss))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(debugToken ?: uploadState.message))
+                                        copied = true
+                                    },
+                                    modifier = Modifier.testTag("upload_error_copy_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            copied -> stringResource(R.string.copied_to_clipboard)
+                                            debugToken != null -> stringResource(R.string.copy_debug_token)
+                                            else -> stringResource(R.string.copy_error_details)
+                                        }
+                                    )
+                                }
+                                TextButton(onClick = onDismissStatus) {
+                                    Text(stringResource(R.string.dismiss))
+                                }
                             }
                         }
                     }

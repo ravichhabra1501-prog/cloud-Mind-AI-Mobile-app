@@ -11,6 +11,7 @@ import com.example.data.SessionDoc
 import com.example.data.StreakGoalCalculator
 import com.example.data.SyllabusDoc
 import com.example.data.UserProfileDoc
+import com.example.data.extractDebugTokenFromMessage
 import com.example.data.formatDuration
 import com.example.data.formatTimestamp
 import com.example.ui.PlannerScheduleState
@@ -203,5 +204,13 @@ class CloudMindActiveLogicTest {
         assertEquals("00:00", formatDuration(-10L))
         assertEquals("02:05", formatDuration(125L))
         assertEquals("Just now", formatTimestamp(null))
+    }
+
+    @Test
+    fun extractDebugTokenFromMessage_parsesUuidOnlyWhenPresent() {
+        val uuid = "123e4567-e89b-12d3-a456-426614174000"
+        val msg = "App Check rejected this Debug APK build.\nDebug token: $uuid\nRegister it."
+        assertEquals(uuid, extractDebugTokenFromMessage(msg))
+        assertNull(extractDebugTokenFromMessage("App Check attestation failed on Release build."))
     }
 }

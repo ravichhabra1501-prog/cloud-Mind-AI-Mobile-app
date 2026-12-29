@@ -194,8 +194,13 @@ jobs:
               keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload | grep -E "SHA1:|SHA256:" || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            echo "apk_name=CloudMind-AI.apk" >> "$GITHUB_OUTPUT"
+            echo "is_debug=false" >> "$GITHUB_OUTPUT"
           else
             echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "apk_name=CloudMind-AI-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "is_debug=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are missing — building a DEBUG APK. AI Tutor and file upload require registering each device's Debug App Check token unless you switch to a signed Release APK."
             USED_FALLBACK_KEYSTORE=false
             if [ ! -f debug.keystore ]; then
               if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
@@ -216,11 +221,32 @@ jobs:
               echo '```'
               keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
               echo '```'
-              echo "> ⚠️ **App Check notice for debug APKs:** On a physical phone, debug builds use \`DebugAppCheckProviderFactory\`. Register the phone's Logcat debug token in Firebase Console → App Check → Apps → Manage debug tokens, OR add \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` GitHub secrets to build a signed **release** APK that uses reCAPTCHA Enterprise App Check automatically."
+              echo "> ⚠️ **App Check notice for debug APKs:** On a physical phone or tablet, debug builds use \`DebugAppCheckProviderFactory\`. Tap **Copy Debug Token** on the AI Tutor / Upload error banner and add that token in Firebase Console → App Check → Apps → Manage debug tokens — OR add \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` GitHub secrets to build a signed **release** APK that uses reCAPTCHA Enterprise App Check automatically for all users."
               if [ "$USED_FALLBACK_KEYSTORE" = "true" ]; then
                 echo "> ⚠️ **Google Sign-In warning:** A temporary keystore was generated because \`debug.keystore\` / \`DEBUG_KEYSTORE_BASE64\` was not found. Add \`DEBUG_KEYSTORE_BASE64\` or register the SHA-1 above in Firebase Console."
               fi
             } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Verify signing SHA-1 against google-services.json
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+        run: |
+          if [ "${{ steps.build_mode.outputs.mode }}" = "release" ]; then
+            KS_FILE="my-upload-key.jks"
+            KS_ALIAS="upload"
+            KS_PASS="$STORE_PASSWORD"
+          else
+            KS_FILE="debug.keystore"
+            KS_ALIAS="androiddebugkey"
+            KS_PASS="android"
+          fi
+          SHA1_CLEAN="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KS_ALIAS" | awk -F': ' '/SHA1:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$SHA1_CLEAN" ] && grep -qi "$SHA1_CLEAN" app/google-services.json; then
+            echo "Verified: signing keystore SHA-1 matches app/google-services.json."
+          else
+            echo "::warning::Signing keystore SHA-1 ($SHA1_CLEAN) was not found in app/google-services.json. Google Sign-In may fail unless you register this SHA-1 & SHA-256 in Firebase Console and update GOOGLE_SERVICES_JSON."
           fi
 
       - name: Build APK
@@ -255,7 +281,7 @@ jobs:
             KEY_PASS="android"
           fi
           ALIGNED_APK="release-assets/CloudMind-AI-aligned.apk"
-          OUT_APK="release-assets/CloudMind-AI.apk"
+          OUT_APK="release-assets/${{ steps.build_mode.outputs.apk_name }}"
 
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           ZIPALIGN="$(find "$SDK_DIR/build-tools" -name zipalign 2>/dev/null | sort -V | tail -n 1)"
@@ -280,17 +306,35 @@ jobs:
             cp "$RAW_APK" "$OUT_APK"
           fi
 
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          if [ "${{ steps.build_mode.outputs.is_debug }}" = "true" ]; then
+            cat > release-assets/release_notes.md <<'EOF'
+          ⚠️ **DEBUG BUILD** (`RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` secrets are not set).
+
+          - On phones/tablets, AI Tutor and Syllabus Upload use `DebugAppCheckProviderFactory` — tap **Copy Debug Token** inside the error banner and register it in **Firebase Console → App Check → Apps → Manage debug tokens**.
+          - To ship a production APK where App Check (reCAPTCHA Enterprise) works automatically for all users, configure `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in GitHub Secrets and register the release SHA-1 & SHA-256 in Firebase Console.
+          EOF
+          else
+            cat > release-assets/release_notes.md <<'EOF'
+          ✅ **Signed Production Release Build** (`BuildConfig.DEBUG = false`, reCAPTCHA Enterprise App Check enabled).
+          EOF
+          fi
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
           name: CloudMind-AI-APK
-          path: release-assets/CloudMind-AI.apk
+          path: release-assets/${{ steps.build_mode.outputs.apk_name }}
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
-          name: ${{ github.event.inputs.release_name || (startsWith(github.ref, 'refs/tags/') && format('Cloud Mind AI {0}', github.ref_name)) || format('Cloud Mind AI v1.0.{0}', github.run_number) }}
-          files: release-assets/CloudMind-AI.apk
+          name: ${{ steps.build_mode.outputs.is_debug == 'true' && format('[DEBUG] Cloud Mind AI v1.0.{0}', github.run_number) || (github.event.inputs.release_name || (startsWith(github.ref, 'refs/tags/') && format('Cloud Mind AI {0}', github.ref_name)) || format('Cloud Mind AI v1.0.{0}', github.run_number)) }}
+          body_path: release-assets/release_notes.md
+          files: release-assets/${{ steps.build_mode.outputs.apk_name }}
           generate_release_notes: true
           make_latest: "true"

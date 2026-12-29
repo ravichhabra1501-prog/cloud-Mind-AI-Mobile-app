@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,14 +52,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SessionDoc
 import com.example.data.SyllabusDoc
 import com.example.data.TutorChatMessage
+import com.example.data.extractDebugTokenFromMessage
 import com.example.data.formatMillis
 import com.example.ui.theme.MonoFontFamily
 import java.util.Locale
@@ -273,6 +278,11 @@ private fun SpeedModeOption(
 
 @Composable
 private fun TutorMessageBubble(msg: TutorChatMessage) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(msg.id, msg.text) { mutableStateOf(false) }
+    val debugToken = remember(msg.text) {
+        if (msg.isError) extractDebugTokenFromMessage(msg.text) else null
+    }
     val alignment = if (msg.fromUser) Alignment.CenterEnd else Alignment.CenterStart
     val containerColor = when {
         msg.isError -> MaterialTheme.colorScheme.errorContainer
@@ -295,7 +305,7 @@ private fun TutorMessageBubble(msg: TutorChatMessage) {
             ),
             color = containerColor,
             tonalElevation = if (!msg.fromUser && !msg.isError) 1.dp else 0.dp,
-            modifier = Modifier.widthIn(max = 315.dp)
+            modifier = Modifier.widthIn(max = 360.dp)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -324,6 +334,29 @@ private fun TutorMessageBubble(msg: TutorChatMessage) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = textColor
                 )
+                if (msg.isError && msg.text.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(debugToken ?: msg.text))
+                            copied = true
+                        },
+                        modifier = Modifier.testTag("tutor_error_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                copied -> stringResource(R.string.copied_to_clipboard)
+                                debugToken != null -> stringResource(R.string.copy_debug_token)
+                                else -> stringResource(R.string.copy_error_details)
+                            }
+                        )
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically

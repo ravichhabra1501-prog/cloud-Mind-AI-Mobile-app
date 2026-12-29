@@ -88,6 +88,7 @@ import com.example.data.GeminiAiService
 import com.example.data.PlannerPrefsStore
 import com.example.data.UiState
 import com.example.data.configureAppCheck
+import com.example.data.formatAppCheckDiagnostic
 import com.example.ui.AccountSheet
 import com.example.ui.AuthScreen
 import com.example.ui.CloudMindAppViewModel
@@ -196,7 +197,8 @@ private fun AuthenticatedCloudMindApp(
                     userDisplayName = user.displayName ?: "CloudMind Learner",
                     userEmail = user.email,
                     userPhotoUrl = user.photoUrl?.toString(),
-                    plannerPrefsStore = PlannerPrefsStore(app, user.uid)
+                    plannerPrefsStore = PlannerPrefsStore(app, user.uid),
+                    appCheckDiagnosticProvider = { raw -> formatAppCheckDiagnostic(app, raw) }
                 )
             }
         }
